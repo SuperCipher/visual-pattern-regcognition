@@ -29,7 +29,8 @@ const t = () => STRINGS[lang];
 const esc = (s: unknown) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const safeHref = (u: string) => (/^https:\/\//.test(u) ? u : "#");
-const safeImg = (u: string) => (/^(data:image\/|https:\/\/|\/|swatches\/)/.test(u) ? u : "");
+/** Images may be uploads (blob:/data:), https, or same-site paths (e.g. "./catalog/swatches/x.jpg"). */
+const safeImg = (u: string) => (/^(data:image\/|blob:|https:\/\/|\.{0,2}\/|[\w-]+\/)/.test(u) ? u : "");
 const colour = (i: number) => GROUP_COLOURS[i % GROUP_COLOURS.length]!;
 const familyName = (f: string) => t().family[f] ?? f;
 
