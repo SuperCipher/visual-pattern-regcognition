@@ -101,8 +101,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .frame rect.fill { opacity: 0; transition: opacity 0.15s; }
 .frame g.lit rect.fill { opacity: 0.22; }
 .frame.dim g:not(.lit) rect.out { opacity: 0.25; }
-.frame .scan { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 0 46%, rgba(255, 255, 255, 0.35) 50%, transparent 54% 100%); background-size: 100% 220%; animation: scan 1.8s linear infinite; }
-@keyframes scan { from { background-position: 0 100%; } to { background-position: 0 -120%; } }
+/* The scan band moves with transform only (compositor, no repaint), so it stays smooth while the page works. */
+.frame .scan { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.frame .scan::before {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, transparent 0 42%, rgba(255, 255, 255, 0.35) 50%, transparent 58% 100%);
+  will-change: transform; animation: scan 1.8s linear infinite;
+}
+@keyframes scan { from { transform: translateY(-60%); } to { transform: translateY(60%); } }
 
 .steps { display: grid; gap: 10px; align-content: start; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
 .steps li { list-style: none; display: grid; grid-template-columns: 18px 1fr; gap: 10px; align-items: center; color: var(--muted); }

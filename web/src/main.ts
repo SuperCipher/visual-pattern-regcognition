@@ -85,15 +85,18 @@ function photoFrame(photo: string, result: PipelineResult | null, scanning: bool
 }
 
 function processingView(v: Extract<View, { kind: "processing" }>): string {
+  return `<main class="wrap layout">${photoFrame(v.photo, null, true)}
+    <section class="steps" aria-live="polite"><ol>${stepItems(v.progress)}</ol></section></main>`;
+}
+
+function stepItems(progress: Progress): string {
   const s = t();
   const order: Step[] = ["surfaces", "matching"];
-  const at = order.indexOf(v.progress.step);
+  const at = order.indexOf(progress.step);
   const label = { surfaces: s.stepSurfaces, matching: s.stepMatching };
-  const items = order
+  return order
     .map((step, i) => `<li class="${i < at ? "done" : i === at ? "active" : ""}">${esc(label[step])}</li>`)
     .join("");
-  return `<main class="wrap layout">${photoFrame(v.photo, null, true)}
-    <section class="steps" aria-live="polite"><ol>${items}</ol></section></main>`;
 }
 
 function groupCard(r: PipelineResult, gi: number): string {
@@ -175,7 +178,12 @@ async function start(photo: string, run: (p: (x: Progress) => void) => Promise<P
   setView({ kind: "processing", photo, progress: { step: "surfaces" } });
   try {
     const result = await run((progress) => {
-      if (view.kind === "processing") setView({ ...view, progress });
+      // Update only the step list: re-rendering the frame would restart the scan animation (a visible jump).
+      if (view.kind !== "processing") return;
+      view = { ...view, progress };
+      const list = app.querySelector(".steps ol");
+      if (list) list.innerHTML = stepItems(progress);
+      else render();
     });
     setView({ kind: "results", result });
   } catch (e) {

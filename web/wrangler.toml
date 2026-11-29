@@ -10,9 +10,9 @@ run_worker_first = ["/api/*"]
 
 [vars]
 OPENROUTER_MODEL = "qwen/qwen3-vl-235b-a22b-instruct"
-# Printed by `modal deploy service/modal_app.py`: replace <workspace> with your Modal workspace name.
-MODAL_EMBED_URL = "https://<workspace>--blackbone-siglip-siglip-embed.modal.run"
-MODAL_WARM_URL = "https://<workspace>--blackbone-siglip-siglip-warm.modal.run"
+# Printed by `modal deploy service/modal_app.py` (workspace "supercipher"). Not secret: calls need the proxy token.
+MODAL_EMBED_URL = "https://supercipher--blackbone-siglip-siglip-embed.modal.run"
+MODAL_WARM_URL = "https://supercipher--blackbone-siglip-siglip-warm.modal.run"
 
 # 10 photos per minute per IP.
 [[ratelimits]]

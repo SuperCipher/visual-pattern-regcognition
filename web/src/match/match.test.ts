@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixtures from "./fixtures.json";
 import { type Lab, type Rgb, deltaE, mainLabOfPixels, srgbToLab } from "./colour";
-import { type Catalog, type CategoryMode, rank } from "./rank";
+import { type Catalog, type CategoryMode, displayFamily, rank } from "./rank";
 import { type Surface, groupSurfaces } from "./group";
 
 const c = fixtures.catalog;
@@ -69,5 +69,20 @@ describe("groupSurfaces", () => {
   });
   it("does not merge different-looking surfaces", () => {
     expect(groupSurfaces([surf("A", "wood", unit(1, 0)), surf("B", "wood", unit(1, 1))])).toHaveLength(2);
+  });
+});
+
+describe("displayFamily", () => {
+  it("names a 'plaster' card after a clear majority of its matches", () => {
+    expect(displayFamily("plaster", ["stone", "stone", "stone", "stone", "stone"])).toBe("stone");
+    expect(displayFamily("paint", ["wood", "wood", "stone"])).toBe("wood");
+  });
+  it("keeps the model's label without a clear majority or for solid colours", () => {
+    expect(displayFamily("plaster", ["stone", "stone", "solid_colour", "solid_colour"])).toBe("plaster");
+    expect(displayFamily("plaster", ["solid_colour", "solid_colour", "stone"])).toBe("plaster");
+    expect(displayFamily("plaster", [])).toBe("plaster");
+  });
+  it("never overrides other families", () => {
+    expect(displayFamily("wood", ["stone", "stone", "stone"])).toBe("wood");
   });
 });

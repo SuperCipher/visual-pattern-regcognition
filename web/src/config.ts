@@ -1,7 +1,7 @@
 /** Site settings Pat may change. */
 
-/** Contact / LINE link on each decor card. TODO(Pat): replace with the real LINE or contact link. */
-export const CONTACT_URL = "https://blackbone.co.th/";
+/** "Ask about this decor" link on each decor card. */
+export const CONTACT_URL = "https://blackbone.co.th/contact/";
 
 /** Families with no HPL decor of their own: the UI explains that these are the closest looks. */
 export const NO_HPL_EQUIVALENT = new Set(["glass", "tile", "mosaic", "brick", "other"]);
