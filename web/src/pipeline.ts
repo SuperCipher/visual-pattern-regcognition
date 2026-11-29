@@ -7,7 +7,7 @@ import type { MatchedSurface } from "../worker/surfaces";
 import { loadCatalog } from "./catalog";
 import type { Lab } from "./match/colour";
 import { type Surface, groupSurfaces } from "./match/group";
-import { rank } from "./match/rank";
+import { displayFamily, rank } from "./match/rank";
 import { getToken } from "./turnstile";
 import type { PipelineResult, Progress } from "./types";
 
@@ -63,14 +63,13 @@ export async function runPipeline(
     embedding: Float32Array.from(s.embedding),
     lab: s.lab as Lab,
   }));
-  const groups = groupSurfaces(surfaces).map((g) => ({
-    family: g.family,
-    members: g.members,
-    matches: rank(catalog, g.embedding, g.lab, g.family, { k: 5, mode: "auto" }).map((m) => {
+  const groups = groupSurfaces(surfaces).map((g) => {
+    const matches = rank(catalog, g.embedding, g.lab, g.family, { k: 5, mode: "auto" }).map((m) => {
       const d = catalog.decors[catalog.codes.indexOf(m.code)]!;
       return { code: m.code, name: m.name, category: m.category, url: d.url, swatch: d.swatch, score: m.score };
-    }),
-  }));
+    });
+    return { family: displayFamily(g.family, matches.map((m) => m.category)), members: g.members, matches };
+  });
   return {
     photo,
     surfaces: found.map((s) => ({ box: s.box, family: s.family, surfaceType: s.surfaceType })),

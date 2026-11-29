@@ -14,6 +14,22 @@ export const FAMILY_TO_CATEGORY: Readonly<Record<string, string>> = {
   wallpaper: "fabric",
 };
 
+/** Family to show for a decor category, when the model's own label disagrees with what matched. */
+const CATEGORY_TO_FAMILY: Readonly<Record<string, string>> = { wood: "wood", stone: "stone", metal: "metal", fabric: "fabric" };
+
+/**
+ * The family to show on a material card. The vision model sometimes calls polished marble "plaster"
+ * (or "paint"); those are ranked in soft mode, so when most top matches share another category
+ * (stone, wood, metal, fabric), that category names the card instead.
+ */
+export function displayFamily(family: string, matchCategories: readonly string[]): string {
+  if (family !== "plaster" && family !== "paint") return family;
+  const counts = new Map<string, number>();
+  for (const c of matchCategories) counts.set(c, (counts.get(c) ?? 0) + 1);
+  const [top, n] = [...counts].reduce((a, b) => (b[1] > a[1] ? b : a), ["", 0]);
+  return n * 2 > matchCategories.length ? (CATEGORY_TO_FAMILY[top] ?? family) : family;
+}
+
 /** How much colour distance counts against a decor, by the decor's own category. */
 export const COLOUR_WEIGHT: Readonly<Record<string, number>> = { solid_colour: 1.0, metal: 0.3, fabric: 0.3 };
 export const DEFAULT_COLOUR_WEIGHT = 0.15;
