@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -78,6 +79,25 @@ HUB_WEIGHT = 0.5  # how much of a decor's hub score is subtracted when hub corre
 HUB_K = 10
 
 
+@dataclass(frozen=True)
+class RankParams:
+    """Every tunable ranking setting in one place (experiments/tune_rank.py sweeps these).
+
+    The defaults are the module constants above, so rank() without params behaves as before.
+    web/src/match/rank.ts holds the same numbers: change both together (fixtures test checks).
+    """
+
+    colour_weight: Mapping[str, float] = field(default_factory=lambda: dict(COLOUR_WEIGHT))
+    default_colour_weight: float = DEFAULT_COLOUR_WEIGHT
+    delta_e_scale: float = DELTA_E_SCALE
+    soft_bonus: float = SOFT_CATEGORY_BONUS
+    family_mode: Mapping[str, str] = field(default_factory=lambda: dict(FAMILY_MODE))
+    default_family_mode: str = DEFAULT_FAMILY_MODE
+
+
+DEFAULT_PARAMS = RankParams()
+
+
 def hub_scores(embeddings: np.ndarray, queries: np.ndarray, k: int = HUB_K) -> np.ndarray:
     """Mean cosine similarity of each decor to its k most similar wall crops.
 
@@ -98,6 +118,7 @@ def rank(
     k: int = 5,
     category_mode: str = "soft",
     hub_weight: float = 0.0,
+    params: RankParams = DEFAULT_PARAMS,
 ) -> list[Match]:
     """Top-k distinct decor codes for one surface (a flip sheet never shows twice).
 
@@ -109,20 +130,21 @@ def rank(
       "auto"  hard or soft per family (FAMILY_MODE): soft only where the vision model is unreliable
     Each decor's colour penalty uses its own category's weight (solid colours lean on colour).
     hub_weight > 0 subtracts that share of index.hub (decors that match everything).
+    params: the tunable weights (defaults = the module constants).
     """
     if category_mode not in {"hard", "soft", "off", "auto"}:
         raise ValueError(f"unknown category_mode {category_mode!r}")
     if category_mode == "auto":
-        category_mode = FAMILY_MODE.get(family or "", DEFAULT_FAMILY_MODE)
+        category_mode = params.family_mode.get(family or "", params.default_family_mode)
     category = FAMILY_TO_CATEGORY.get(family or "") if category_mode != "off" else None
     cats = np.array(index.categories)
     in_cat = cats == category if category else np.zeros(len(cats), bool)
-    weights = np.array([COLOUR_WEIGHT.get(c, DEFAULT_COLOUR_WEIGHT) for c in index.categories])
-    score = index.embeddings @ embedding - weights * delta_e(index.labs, lab) / DELTA_E_SCALE
+    weights = np.array([params.colour_weight.get(c, params.default_colour_weight) for c in index.categories])
+    score = index.embeddings @ embedding - weights * delta_e(index.labs, lab) / params.delta_e_scale
     if hub_weight and index.hub is not None:
         score = score - hub_weight * index.hub
     if category_mode == "soft":
-        score = score + SOFT_CATEGORY_BONUS * in_cat
+        score = score + params.soft_bonus * in_cat
     elif category_mode == "hard" and in_cat.any():
         score = np.where(in_cat, score, -np.inf)
 

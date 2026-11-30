@@ -10,11 +10,17 @@ Usage (from the repo root, after catalog/scrape_site.py and catalog/build_index.
     uv run --extra ml experiments/match_projects.py
     uv run --extra ml experiments/match_projects.py --models colorhist   # fast, no model download
 
-Writes experiments/results_step2.md and experiments/out/projects/matches.json.
+    uv run --extra ml experiments/match_projects.py --prompt experiments/prompts/surface_list_v2-small.md
+
+Writes experiments/results_step2.md, experiments/out/projects/matches.json and a crop cache
+(experiments/out/projects/<prompt>/crops-<model>.npz) that experiments/tune_rank.py sweeps in seconds.
+Surfaces for a non-default prompt are cached in their own folder, so variants never mix.
 
 Metrics, per embedding model and mode:
   decor recall@k  share of (project, named decor) pairs found in the top-k of any surface in any
                   photo of that project
+  MRR             mean over those pairs of 1 / (best rank of the decor, up to DEPTH; else 0). Moves when
+                  a decor climbs from rank 9 to 3, which recall@5 can't see on only 8 pairs
   photo hit@k     share of photos where some named decor is in the top-k of some surface
   chance          photo hit@k a random ranking would get with the same number of surfaces
 Named decors that are not in the scraped catalog can never match, so they are left out of
@@ -50,12 +56,15 @@ import run_vlm
 from catalog.build_index import slug
 from matcher.colour import main_lab
 from matcher.embed import load_embedder
-from matcher.rank import HUB_WEIGHT, CatalogIndex, hub_scores, rank
+from matcher.rank import DEFAULT_PARAMS, HUB_WEIGHT, CatalogIndex, RankParams, hub_scores, rank
 from matcher.service import crop
 
 CATALOG = ROOT / "catalog"
 OUT = ROOT / "experiments" / "out" / "projects"
 VLM = "qwen/qwen3-vl-235b-a22b-instruct"
+DEFAULT_PROMPT = ROOT / "experiments" / "prompts" / "surface_list.md"
+DEPTH = 20  # ranks kept per surface for MRR and recall@10 (matches.json keeps only --k)
+LIGHTING_STRENGTHS = (0.0, 0.25, 0.5, 0.75, 1.0)  # gray-world strengths saved in the crop cache
 MODES = ("hard", "soft", "auto", "auto-hub", "no-category", "whole-photo")
 CATEGORY_MODE = {
     "hard": "hard",
@@ -90,12 +99,34 @@ class PhotoResult:
 # ---------------------------------------------------------------- pure helpers
 
 
+def trim(s: SurfaceMatch, k: int) -> SurfaceMatch:
+    return replace(s, codes=s.codes[:k], scores=s.scores[:k])
+
+
 def hit(result: PhotoResult, k: int) -> bool:
     return any(code in result.expected for s in result.surfaces for code in s.codes[:k])
 
 
 def found_codes(results: list[PhotoResult], k: int) -> set[tuple[int, str]]:
     return {(r.project, c) for r in results for s in r.surfaces for c in s.codes[:k] if c in r.expected}
+
+
+def best_ranks(results: list[PhotoResult]) -> dict[tuple[int, str], int]:
+    """(project, named decor) -> best 1-based rank over all its photos' surfaces (absent = not in DEPTH)."""
+    best: dict[tuple[int, str], int] = {}
+    for r in results:
+        for s in r.surfaces:
+            for i, code in enumerate(s.codes, 1):
+                key = (r.project, code)
+                if code in r.expected and i < best.get(key, DEPTH + 1):
+                    best[key] = i
+    return best
+
+
+def mrr(results: list[PhotoResult]) -> float:
+    pairs = {(r.project, c) for r in results for c in r.expected}
+    best = best_ranks(results)
+    return sum(1 / best[p] for p in pairs if p in best) / len(pairs) if pairs else 0.0
 
 
 def chance_hit(n_surfaces: int, n_expected: int, n_codes: int, k: int) -> float:
@@ -121,6 +152,8 @@ def summarise(results: list[PhotoResult], n_codes: int) -> list[dict]:
                     "photos": len(rs),
                     "recall@1": len(found_codes(rs, 1)) / len(pairs),
                     "recall@5": len(found_codes(rs, 5)) / len(pairs),
+                    "recall@10": len(found_codes(rs, 10)) / len(pairs),
+                    "mrr": mrr(rs),
                     "hit@1": sum(hit(r, 1) for r in rs) / len(rs),
                     "hit@5": sum(hit(r, 5) for r in rs) / len(rs),
                     "chance@5": sum(chance_hit(len(r.surfaces), len(r.expected), n_codes, 5) for r in rs)
@@ -139,12 +172,15 @@ def render(rows: list[dict], n_projects: int, n_codes: int, not_in_catalog: list
             f"{n_codes} decor codes in the catalog."
         ),
         "",
-        "| Embedding | Mode | Decor recall@1 | Decor recall@5 | Photo hit@1 | Photo hit@5 | Chance hit@5 |",
-        "|---|---|---|---|---|---|---|",
+        (
+            "| Embedding | Mode | Decor recall@1 | Decor recall@5 | Decor recall@10 | MRR | Photo hit@1 "
+            "| Photo hit@5 | Chance hit@5 |"
+        ),
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     lines += [
-        f"| `{r['model']}` | {r['mode']} | {r['recall@1']:.0%} | {r['recall@5']:.0%} | {r['hit@1']:.0%} "
-        f"| {r['hit@5']:.0%} | {r['chance@5']:.0%} |"
+        f"| `{r['model']}` | {r['mode']} | {r['recall@1']:.0%} | {r['recall@5']:.0%} | {r['recall@10']:.0%} "
+        f"| {r['mrr']:.3f} | {r['hit@1']:.0%} | {r['hit@5']:.0%} | {r['chance@5']:.0%} |"
         for r in rows
     ]
     if not_in_catalog:
@@ -158,9 +194,17 @@ def render(rows: list[dict], n_projects: int, n_codes: int, not_in_catalog: list
 # ---------------------------------------------------------------- side effects
 
 
-def surfaces_for(photo: Path, project: int, prompt: str, key: str | None) -> list[run_vlm.Surface]:
+def prompt_dir(prompt_path: Path) -> Path:
+    """Cache folder for a prompt: the original layout for the default prompt, a subfolder otherwise."""
+    base = OUT / run_vlm.slug(VLM)
+    return base if prompt_path.resolve() == DEFAULT_PROMPT.resolve() else base / f"prompt-{prompt_path.stem}"
+
+
+def surfaces_for(
+    photo: Path, project: int, prompt: str, key: str | None, cache_dir: Path | None = None
+) -> list[run_vlm.Surface]:
     """Vision-model surfaces for a photo, from cache when possible."""
-    cache = OUT / run_vlm.slug(VLM) / str(project) / f"{photo.stem}.json"
+    cache = (cache_dir or OUT / run_vlm.slug(VLM)) / str(project) / f"{photo.stem}.json"
     if cache.exists():
         return run_vlm.parse_surfaces(json.loads(cache.read_text()))
     if not key:
@@ -189,12 +233,51 @@ def embed_regions(img: Image.Image, surfaces: list[run_vlm.Surface], embedder, w
     return [(f, b, e, main_lab(c, correct_lighting=True)) for (f, b, c), e in zip(crops, embs, strict=True)]
 
 
-def rank_regions(regions: list[Region], index: CatalogIndex, mode: str, k: int) -> tuple[SurfaceMatch, ...]:
+def lab_sweep(img: Image.Image, surfaces: list[run_vlm.Surface]) -> np.ndarray:
+    """(n_usable_crops, len(LIGHTING_STRENGTHS), 3) Lab colours, same crop order as embed_regions."""
+    crops = [c for s in surfaces if (c := crop(img, s.box)) is not None]
+    sweep = [[main_lab(c, True, st) for st in LIGHTING_STRENGTHS] for c in crops]
+    return np.array(sweep).reshape(-1, len(LIGHTING_STRENGTHS), 3)
+
+
+CropRow = tuple[int, str, int, Region, np.ndarray]  # project, photo, surface index, region, lab sweep
+
+
+def save_crop_cache(path: Path, rows: list[CropRow]) -> None:
+    """Everything tune_rank.py needs to re-rank without images or models: one row per VLM crop.
+
+    The surface index is the crop's position among the photo's usable crops, the same index
+    matches.json and the review page ratings use.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        path,
+        project=np.array([r[0] for r in rows], dtype=np.int64),
+        photo=np.array([r[1] for r in rows]),
+        surface=np.array([r[2] for r in rows], dtype=np.int64),
+        family=np.array([r[3][0] for r in rows]),
+        box=np.array([r[3][1] for r in rows], dtype=np.float32).reshape(-1, 4),
+        embedding=np.stack([r[3][2] for r in rows]).astype(np.float32),
+        labs=np.stack([r[4] for r in rows]).astype(np.float32),
+        strengths=np.array(LIGHTING_STRENGTHS),
+    )
+
+
+def rank_regions(
+    regions: list[Region], index: CatalogIndex, mode: str, k: int, params: RankParams = DEFAULT_PARAMS
+) -> tuple[SurfaceMatch, ...]:
     hub_weight = HUB_WEIGHT if mode in HUB_MODES else 0.0
     out = []
     for family, box, emb, lab in regions:
         top = rank(
-            index, emb, lab, family or None, k=k, category_mode=CATEGORY_MODE[mode], hub_weight=hub_weight
+            index,
+            emb,
+            lab,
+            family or None,
+            k=k,
+            category_mode=CATEGORY_MODE[mode],
+            hub_weight=hub_weight,
+            params=params,
         )
         out.append(
             SurfaceMatch(
@@ -215,10 +298,14 @@ def main() -> int:
     ap.add_argument("--models", help="comma-separated; default: every index in catalog/index/")
     ap.add_argument("--k", type=int, default=5)
     ap.add_argument("--report", type=Path, default=ROOT / "experiments" / "results_step2.md")
+    ap.add_argument(
+        "--prompt", type=Path, default=DEFAULT_PROMPT, help="surface prompt (variants cache apart)"
+    )
     args = ap.parse_args()
 
     projects = [p for p in json.loads((CATALOG / "projects.json").read_text()) if p["decor_codes"]]
-    prompt = (ROOT / "experiments" / "prompts" / "surface_list.md").read_text()
+    prompt = args.prompt.read_text()
+    cache_dir = prompt_dir(args.prompt)
     key = os.environ.get("OPENROUTER_API_KEY")
     index_files = (
         [CATALOG / "index" / f"{slug(m)}.npz" for m in args.models.split(",")]
@@ -232,7 +319,7 @@ def main() -> int:
         for ph in sorted((CATALOG / "projects" / str(pr["id"])).glob("*"))
         if ph.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
     ]
-    surfaces = {ph: surfaces_for(ph, pr["id"], prompt, key) for pr, ph in photos}
+    surfaces = {ph: surfaces_for(ph, pr["id"], prompt, key, cache_dir) for pr, ph in photos}
     print(f"{len(photos)} photos, {sum(map(len, surfaces.values()))} surfaces")
 
     results: list[PhotoResult] = []
@@ -244,9 +331,14 @@ def main() -> int:
         known = set(index.codes)
         embedder = load_embedder(index.model)
         regions = {}
-        for _, ph in photos:
+        cache_rows: list[CropRow] = []
+        for pr, ph in photos:
             img = Image.open(ph).convert("RGB")
             regions[ph] = {w: embed_regions(img, surfaces[ph], embedder, w) for w in (False, True)}
+            sweep = lab_sweep(img, surfaces[ph])
+            cache_rows += [(pr["id"], ph.name, i, r, sweep[i]) for i, r in enumerate(regions[ph][False])]
+        if cache_rows:
+            save_crop_cache(cache_dir / f"crops-{slug(index.model)}.npz", cache_rows)
         crops = [e for r in regions.values() for _, _, e, _ in r[False]]
         if crops:
             index = replace(index, hub=hub_scores(index.embeddings, np.stack(crops)))
@@ -254,12 +346,14 @@ def main() -> int:
             expected = tuple(c for c in pr["decor_codes"] if c in known)
             not_in_catalog |= set(pr["decor_codes"]) - known
             for mode in MODES:
-                tops = rank_regions(regions[ph][mode == "whole-photo"], index, mode, args.k)
+                tops = rank_regions(regions[ph][mode == "whole-photo"], index, mode, max(args.k, DEPTH))
                 results.append(PhotoResult(pr["id"], ph.name, index.model, mode, expected, tops))
         print(f"matched with {index.model}")
 
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "matches.json").write_text(json.dumps([asdict(r) for r in results], indent=1))
+    # The review page shows every stored code, so matches.json keeps only the top --k.
+    shown = [replace(r, surfaces=tuple(trim(s, args.k) for s in r.surfaces)) for r in results]
+    (OUT / "matches.json").write_text(json.dumps([asdict(r) for r in shown], indent=1))
     report = render(summarise(results, n_codes), len(projects), n_codes, sorted(not_in_catalog))
     args.report.write_text(report)
     print(report)
