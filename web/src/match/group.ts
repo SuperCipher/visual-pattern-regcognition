@@ -10,7 +10,7 @@
 import { FAMILY_TO_CATEGORY } from "./rank";
 import type { Lab } from "./colour";
 
-export const MERGE_COSINE = 0.92;
+export const MERGE_COSINE = 0.8; // tuned 2026-12 on the labelled samples (experiments/tune_merge.py)
 
 export interface Surface {
   box: readonly [number, number, number, number];

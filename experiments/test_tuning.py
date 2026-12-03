@@ -181,7 +181,7 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(tune_merge.agreement(photos, 0.95), (1, 1))
         self.assertEqual(tune_merge.agreement(photos, 0.97), (0, 1))
         scores = {0.9: (1, 1), 0.92: (1, 1), 0.97: (0, 1)}
-        self.assertEqual(tune_merge.best_threshold(scores), 0.92)
+        self.assertEqual(tune_merge.best_threshold(scores, current=0.92), 0.92)
         self.assertIn("**best**", tune_merge.render(scores, 0.92))
 
 

@@ -16,7 +16,7 @@ import numpy as np
 
 from matcher.rank import FAMILY_TO_CATEGORY
 
-MERGE_COSINE = 0.92
+MERGE_COSINE = 0.80  # tuned 2026-12: 83-86% -> 93-94% same-material agreement on two Qwen runs
 
 
 @dataclass(frozen=True)
