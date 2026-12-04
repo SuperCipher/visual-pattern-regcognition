@@ -77,7 +77,7 @@ vision model labels reliably (wood, metal, paint) and only a head start for plas
 also uses for glossy marble. `auto-hub` also lowers "hub" decors that sit close to almost any
 wall crop (CSLS-style correction), so a few decors stop crowding every top 5.
 
-Tests: `uv run --extra ml python -m unittest matcher/test_matcher.py catalog/test_scrape_site.py experiments/test_scripts.py experiments/test_tuning.py`
+Tests: `uv run --extra ml python -m unittest matcher/test_matcher.py catalog/test_scrape_site.py experiments/test_scripts.py experiments/test_tuning.py experiments/test_labelling.py`
 
 ## Step 3: web app (in progress)
 
@@ -173,3 +173,17 @@ uv run --extra ml experiments/match_projects.py --prompt experiments/prompts/sur
 
 A winning variant replaces `experiments/prompts/surface_list.md`, which the Worker imports, so the
 app picks it up on the next `pnpm deploy`.
+
+## Labelling (training data for a SigLIP adapter)
+
+A private labelling page shows one wall crop at a time with the matcher's 20 best decors; Pat picks
+the right one (or searches the catalog), and labels are saved in the page's database.
+
+```bash
+uv run --extra ml experiments/export_labelling.py --samples   # -> experiments/out/labelling/{data,catalog}.json
+uv run experiments/pull_labels.py labels-export.json           # -> experiments/out/labels.json (training pairs)
+```
+
+The export needs the crop cache from `match_projects.py`. Candidates are today's auto-mode top 15
+plus the best of the whole catalog, so a wrong family label can still be corrected. Crop ids are
+`project__photo__surface`, the same surfaces the crop cache and the review ratings use.
