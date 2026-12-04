@@ -36,11 +36,19 @@ def gray_world(pixels: np.ndarray, strength: float = 0.5) -> np.ndarray:
     return np.clip(px * (1 + strength * (gain - 1)), 0, 255)
 
 
-def main_lab(img: Image.Image, correct_lighting: bool = False) -> np.ndarray:
-    """Median CIELAB colour of an image, ignoring the darkest and brightest 5% (shadows, glare)."""
+LIGHTING_STRENGTH = 0.5  # gray_world pull used when correct_lighting=True
+
+
+def main_lab(
+    img: Image.Image, correct_lighting: bool = False, strength: float = LIGHTING_STRENGTH
+) -> np.ndarray:
+    """Median CIELAB colour of an image, ignoring the darkest and brightest 5% (shadows, glare).
+
+    correct_lighting applies gray_world with the given strength (tune_rank.py sweeps it).
+    """
     px = np.asarray(img.convert("RGB").resize((64, 64)), dtype=np.float64).reshape(-1, 3)
     if correct_lighting:
-        px = gray_world(px)
+        px = gray_world(px, strength)
     lum = px.mean(axis=1)
     lo, hi = np.percentile(lum, [5, 95])
     keep = px[(lum >= lo) & (lum <= hi)]

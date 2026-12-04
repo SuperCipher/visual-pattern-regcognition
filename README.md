@@ -77,7 +77,7 @@ vision model labels reliably (wood, metal, paint) and only a head start for plas
 also uses for glossy marble. `auto-hub` also lowers "hub" decors that sit close to almost any
 wall crop (CSLS-style correction), so a few decors stop crowding every top 5.
 
-Tests: `uv run --extra ml python -m unittest matcher/test_matcher.py catalog/test_scrape_site.py experiments/test_scripts.py`
+Tests: `uv run --extra ml python -m unittest matcher/test_matcher.py catalog/test_scrape_site.py experiments/test_scripts.py experiments/test_tuning.py experiments/test_labelling.py`
 
 ## Step 3: web app (in progress)
 
@@ -131,3 +131,59 @@ pnpm deploy
 UI only: `cd web && pnpm dev`, then add `?mock` to the URL to replay the example without API calls.
 If you change `matcher/colour.py` or `matcher/rank.py`, run `uv run experiments/make_web_fixtures.py`
 and port the change to `web/src/match/`.
+
+## Tuning the matcher
+
+Three cheap ways to improve accuracy without training a model. Each one only ships if it helps
+without making anything else worse.
+
+**1. Ranking settings** (colour vs SigLIP weight per category, auto-mode strictness, soft head
+start, lighting correction). `match_projects.py` saves a crop cache; `tune_rank.py` re-ranks it
+in seconds, with no images, models or API calls:
+
+```bash
+uv run --extra ml experiments/match_projects.py --models google/siglip-base-patch16-224
+uv run experiments/tune_rank.py --ratings path/to/ratings.json   # ratings from the review page, optional
+```
+
+It searches one setting at a time, scores it with leave-one-project-out (tuned on 6 projects,
+tested on the 7th), and writes `experiments/results_tuning.md` with a verdict. MRR (mean of
+1 / best rank of each named decor) is the main metric, because recall@5 on 8 decor pairs moves
+in 12.5-point steps. All settings live in `RankParams` (`matcher/rank.py`); if a change is
+adopted, copy it to `web/src/match/rank.ts` and re-run `make_web_fixtures.py`. A new lighting
+strength also changes `matcher/service.py`, so redeploy Modal.
+
+**2. Group-merge threshold** (`MERGE_COSINE`, how alike two of Qwen's groups must look to share
+one card). Scored on the 11 labelled sample photos:
+
+```bash
+uv run --extra ml experiments/tune_merge.py   # needs experiments/samples/ and step 1 Qwen output
+```
+
+**3. Qwen prompt.** Variants in `experiments/prompts/surface_list_v2-*.md` change one thing each:
+`v2-small` lists small surfaces to look for (column bases, trims, edge panels, inlays), `v2-family`
+fixes the known family mistakes (wood judged by grain, a differently painted arch is its own
+group), `v2-both` does both.
+
+```bash
+export OPENROUTER_API_KEY=...
+experiments/run_prompt_variants.sh        # 4 prompts x 2 runs on the samples, ~$0.15, prints a table
+uv run --extra ml experiments/match_projects.py --prompt experiments/prompts/surface_list_v2-both.md
+```
+
+A winning variant replaces `experiments/prompts/surface_list.md`, which the Worker imports, so the
+app picks it up on the next `pnpm deploy`.
+
+## Labelling (training data for a SigLIP adapter)
+
+A private labelling page shows one wall crop at a time with the matcher's 20 best decors; Pat picks
+the right one (or searches the catalog), and labels are saved in the page's database.
+
+```bash
+uv run --extra ml experiments/export_labelling.py --samples   # -> experiments/out/labelling/{data,catalog}.json
+uv run experiments/pull_labels.py labels-export.json           # -> experiments/out/labels.json (training pairs)
+```
+
+The export needs the crop cache from `match_projects.py`. Candidates are today's auto-mode top 15
+plus the best of the whole catalog, so a wrong family label can still be corrected. Crop ids are
+`project__photo__surface`, the same surfaces the crop cache and the review ratings use.
