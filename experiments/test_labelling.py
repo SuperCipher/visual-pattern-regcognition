@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "experiments"))
 import export_labelling as el
 import match_projects as mp
 import pull_labels as pl
+import train_adapter as ta
 
 from catalog.build_index import slug
 from matcher.rank import CatalogIndex
@@ -119,6 +120,18 @@ class ExportTests(unittest.TestCase):
         self.assertTrue(first["img"].startswith("data:image/jpeg;base64,"))
         self.assertIn("7/p.jpg", data["photos"])
         self.assertEqual(len(catalog), 30)
+
+
+class AdapterTests(unittest.TestCase):
+    def test_fit_starts_at_identity_and_learns_a_pair(self) -> None:
+        index = toy_index()
+        self.assertTrue(np.allclose(ta.fit([], index.embeddings), np.eye(8)))
+        # a crop that looks like decor 3 but was labelled decor 5: the adapter should move it toward 5
+        x = index.embeddings[3]
+        ex = ta.Example("1", "a.jpg", 0, "", x, index.labs[5].astype(np.float64), (5,))
+        before = ta.score(index, [ex], np.eye(8))["mrr"]
+        W = ta.fit([ex], index.embeddings, reg=0.01, steps=200, lr=0.01)
+        self.assertGreater(ta.score(index, [ex], W)["mrr"], before)
 
 
 if __name__ == "__main__":
