@@ -9,6 +9,7 @@ import base64
 import io
 from collections.abc import Iterable, Sequence
 
+import numpy as np
 from PIL import Image
 
 from matcher.colour import main_lab
@@ -36,10 +37,20 @@ def decode_image(data_url: str) -> Image.Image:
     return img
 
 
+def adapt(adapter: np.ndarray, embedding: np.ndarray) -> np.ndarray:
+    """The labelled-crop adapter (experiments/train_adapter.py): normalise(W x)."""
+    q = adapter @ np.asarray(embedding, dtype=np.float32)
+    return q / max(float(np.linalg.norm(q)), 1e-12)
+
+
 def embed_surfaces(
-    img: Image.Image, boxes: Sequence[Sequence[float]], embedder: Embedder
+    img: Image.Image, boxes: Sequence[Sequence[float]], embedder: Embedder, adapter: np.ndarray | None = None
 ) -> list[dict | None]:
-    """Per box: {"embedding": [...], "lab": [L, a, b]}, or None if the box is too small."""
+    """Per box: {"embedding": [...], "lab": [L, a, b]}, or None if the box is too small.
+
+    With an adapter, each entry also has "adapted": the embedding to rank with. "embedding" stays
+    the raw one, because grouping (MERGE_COSINE) was tuned on raw embeddings.
+    """
     crops = [crop(img, b) for b in boxes]
     usable = [c for c in crops if c is not None]
     embs = iter(embedder.embed(usable)) if usable else iter(())
@@ -48,10 +59,12 @@ def embed_surfaces(
         if c is None:
             out.append(None)
             continue
-        out.append(
-            {
-                "embedding": [round(float(v), 6) for v in next(embs)],
-                "lab": [round(float(v), 4) for v in main_lab(c, correct_lighting=True)],
-            }
-        )
+        e = next(embs)
+        entry = {
+            "embedding": [round(float(v), 6) for v in e],
+            "lab": [round(float(v), 4) for v in main_lab(c, correct_lighting=True)],
+        }
+        if adapter is not None:
+            entry["adapted"] = [round(float(v), 6) for v in adapt(adapter, e)]
+        out.append(entry)
     return out

@@ -187,3 +187,18 @@ uv run experiments/pull_labels.py labels-export.json           # -> experiments/
 The export needs the crop cache from `match_projects.py`. Candidates are today's auto-mode top 15
 plus the best of the whole catalog, so a wrong family label can still be corrected. Crop ids are
 `project__photo__surface`, the same surfaces the crop cache and the review ratings use.
+
+### Adapter (shipped 2026-12)
+
+`experiments/train_adapter.py` learns a 768×768 matrix W (started at the identity) that moves crop
+embeddings toward the decors Pat picked. Trained on 68 labelled crops from 28 photos, held-out
+pick ranked #1 went from 19% to 25% and top 5 from 41% to 47% (leave-one-photo-out).
+
+```bash
+uv run experiments/train_adapter.py --labels labels-export.json --save service/adapter.npy
+uv run --extra modal modal deploy service/modal_app.py   # bakes service/adapter.npy into the image
+```
+
+The service returns `adapted = normalise(W x)` next to the raw `embedding`. The web app groups
+surfaces on the raw embedding (MERGE_COSINE was tuned on it) and ranks each group on the mean
+adapted embedding. Delete `service/adapter.npy` and redeploy to switch the adapter off.

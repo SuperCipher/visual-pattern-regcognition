@@ -37,4 +37,9 @@ describe("attachEmbeddings", () => {
     expect(out[0]).toMatchObject({ box: [0, 0, 1000, 1000], embedding: [9] });
     expect(attachEmbeddings([], [e(7)])[0]!.embedding).toEqual([7]);
   });
+  it("passes the adapted embedding through when the service sends one", () => {
+    const out = attachEmbeddings([s("A")], [{ ...e(1), adapted: [2] }, e(9)]);
+    expect(out[0]).toMatchObject({ embedding: [1], adapted: [2] });
+    expect(attachEmbeddings([s("A")], [e(1), null])[0]).not.toHaveProperty("adapted");
+  });
 });

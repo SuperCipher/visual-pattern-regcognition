@@ -70,6 +70,15 @@ describe("groupSurfaces", () => {
   it("does not merge different-looking surfaces", () => {
     expect(groupSurfaces([surf("A", "wood", unit(1, 0)), surf("B", "wood", unit(1, 1))])).toHaveLength(2);
   });
+  it("groups on the raw embedding and averages the adapted one for ranking", () => {
+    const a = { ...surf("A", "wood", unit(1, 0)), adapted: unit(0, 1) };
+    const b = { ...surf("A", "wood", unit(1, 0)), adapted: unit(0, 1) };
+    const g = groupSurfaces([a, b]);
+    expect(g).toHaveLength(1);
+    expect(Array.from(g[0]!.embedding)).toEqual([1, 0]);
+    expect(Array.from(g[0]!.adapted!)).toEqual([0, 1]);
+    expect(groupSurfaces([surf("A", "wood", unit(1, 0))])[0]!.adapted).toBeUndefined();
+  });
 });
 
 describe("displayFamily", () => {

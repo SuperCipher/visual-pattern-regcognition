@@ -226,6 +226,16 @@ class PipelineTests(unittest.TestCase):
         self.assertIsNone(out[1])
         self.assertEqual(len(out[0]["embedding"]), 64)
         self.assertGreater(out[0]["lab"][0], 40)
+        self.assertNotIn("adapted", out[0])
+        # With an adapter: "adapted" is normalise(W x), "embedding" stays raw.
+        import numpy as np
+
+        W = np.diag(np.arange(1, 65, dtype=np.float32))
+        out2 = embed_surfaces(decoded, [[0, 0, 500, 1000]], ColourHistEmbedder(), W)
+        raw, ad = np.array(out2[0]["embedding"]), np.array(out2[0]["adapted"])
+        np.testing.assert_allclose(raw, out[0]["embedding"])
+        expected = W @ raw
+        np.testing.assert_allclose(ad, expected / np.linalg.norm(expected), atol=1e-5)
 
     def test_metrics(self) -> None:
         box = (0, 0, 1000, 1000)

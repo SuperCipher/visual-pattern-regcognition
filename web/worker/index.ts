@@ -11,7 +11,7 @@
  */
 
 import prompt from "../../experiments/prompts/surface_list.md";
-import { type MatchedSurface, type VlmSurface, WHOLE_PHOTO, attachEmbeddings, buildRequest, extractJson, parseSurfaces } from "./surfaces";
+import { type Embedded, type MatchedSurface, type VlmSurface, WHOLE_PHOTO, attachEmbeddings, buildRequest, extractJson, parseSurfaces } from "./surfaces";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -84,7 +84,7 @@ async function embed(env: Env, image: string, surfaces: VlmSurface[]): Promise<M
     console.error("modal", res.status, (await res.text()).slice(0, 300));
     throw new ApiError("embedding_failed", 502);
   }
-  const { surfaces: embedded } = (await res.json()) as { surfaces: ({ embedding: number[]; lab: number[] } | null)[] };
+  const { surfaces: embedded } = (await res.json()) as { surfaces: (Embedded | null)[] };
   return attachEmbeddings(surfaces, embedded);
 }
 
