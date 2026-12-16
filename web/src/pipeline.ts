@@ -61,10 +61,11 @@ export async function runPipeline(
     family: s.family,
     materialGroup: s.materialGroup,
     embedding: Float32Array.from(s.embedding),
+    ...(s.adapted ? { adapted: Float32Array.from(s.adapted) } : {}),
     lab: s.lab as Lab,
   }));
   const groups = groupSurfaces(surfaces).map((g) => {
-    const matches = rank(catalog, g.embedding, g.lab, g.family, { k: 5, mode: "auto" }).map((m) => {
+    const matches = rank(catalog, g.adapted ?? g.embedding, g.lab, g.family, { k: 5, mode: "auto" }).map((m) => {
       const d = catalog.decors[catalog.codes.indexOf(m.code)]!;
       return { code: m.code, name: m.name, category: m.category, url: d.url, swatch: d.swatch, score: m.score };
     });

@@ -66,9 +66,25 @@ export function parseSurfaces(payload: unknown): VlmSurface[] {
 }
 
 export interface MatchedSurface extends VlmSurface {
+  /** Raw SigLIP embedding: used to group surfaces of the same material. */
   embedding: number[];
+  /** Embedding after the labelled-crop adapter, when the service has one: used to rank decors. */
+  adapted?: number[];
   lab: [number, number, number];
 }
+
+export interface Embedded {
+  embedding: number[];
+  adapted?: number[];
+  lab: number[];
+}
+
+const withEmbedding = (s: VlmSurface, e: Embedded): MatchedSurface => ({
+  ...s,
+  embedding: e.embedding,
+  ...(e.adapted ? { adapted: e.adapted } : {}),
+  lab: e.lab as [number, number, number],
+});
 
 /** Matches the whole photo; used when no surface crop is usable (never "no match"). */
 export const WHOLE_PHOTO: VlmSurface = {
@@ -87,16 +103,14 @@ export const WHOLE_PHOTO: VlmSurface = {
  */
 export function attachEmbeddings(
   surfaces: VlmSurface[],
-  embedded: ({ embedding: number[]; lab: number[] } | null)[],
+  embedded: (Embedded | null)[],
 ): MatchedSurface[] {
   const out: MatchedSurface[] = [];
   surfaces.forEach((s, i) => {
     const e = embedded[i];
-    if (e) out.push({ ...s, embedding: e.embedding, lab: e.lab as [number, number, number] });
+    if (e) out.push(withEmbedding(s, e));
   });
   const whole = embedded[surfaces.length];
-  if (!out.length && whole) {
-    out.push({ ...WHOLE_PHOTO, embedding: whole.embedding, lab: whole.lab as [number, number, number] });
-  }
+  if (!out.length && whole) out.push(withEmbedding(WHOLE_PHOTO, whole));
   return out;
 }

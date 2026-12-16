@@ -10,13 +10,15 @@
 import { FAMILY_TO_CATEGORY } from "./rank";
 import type { Lab } from "./colour";
 
-export const MERGE_COSINE = 0.92;
+export const MERGE_COSINE = 0.8; // tuned 2026-12 on the labelled samples (experiments/tune_merge.py)
 
 export interface Surface {
   box: readonly [number, number, number, number];
   family: string;
   materialGroup: string;
   embedding: Float32Array;
+  /** Embedding after the labelled-crop adapter (from the service), used for ranking only. */
+  adapted?: Float32Array;
   lab: Lab;
 }
 
@@ -27,6 +29,8 @@ export interface Group {
   family: string;
   /** L2-normalised mean of the members' embeddings. */
   embedding: Float32Array;
+  /** L2-normalised mean of the members' adapted embeddings, when every member has one. */
+  adapted?: Float32Array;
   lab: Lab;
 }
 
@@ -53,7 +57,13 @@ function summarise(surfaces: readonly Surface[], members: number[]): Group {
     counts.set(s.family, (counts.get(s.family) ?? 0) + 1);
   }
   const family = [...counts.entries()].reduce((best, e) => (e[1] > best[1] ? e : best))[0];
-  return { members, family, embedding: normalise(sum), lab: lab as unknown as Lab };
+  const group: Group = { members, family, embedding: normalise(sum), lab: lab as unknown as Lab };
+  if (members.every((i) => surfaces[i]!.adapted)) {
+    const asum = new Float32Array(dim);
+    for (const i of members) surfaces[i]!.adapted!.forEach((x, j) => (asum[j]! += x));
+    group.adapted = normalise(asum);
+  }
+  return group;
 }
 
 const categoryOf = (family: string) => FAMILY_TO_CATEGORY[family] ?? `family:${family}`;
