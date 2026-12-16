@@ -194,27 +194,36 @@ def render(rows: list[dict], n_projects: int, n_codes: int, not_in_catalog: list
 # ---------------------------------------------------------------- side effects
 
 
-def prompt_dir(prompt_path: Path) -> Path:
-    """Cache folder for a prompt: the original layout for the default prompt, a subfolder otherwise."""
-    base = OUT / run_vlm.slug(VLM)
+def prompt_dir(prompt_path: Path, vlm: str = VLM) -> Path:
+    """Cache folder for a prompt and vision model: the original layout for the default prompt,
+    a subfolder otherwise. Each vision model has its own folder."""
+    base = OUT / run_vlm.slug(vlm)
     return base if prompt_path.resolve() == DEFAULT_PROMPT.resolve() else base / f"prompt-{prompt_path.stem}"
 
 
 def surfaces_for(
-    photo: Path, project: int, prompt: str, key: str | None, cache_dir: Path | None = None
+    photo: Path, project: int, prompt: str, key: str | None, cache_dir: Path | None = None, vlm: str = VLM
 ) -> list[run_vlm.Surface]:
     """Vision-model surfaces for a photo, from cache when possible."""
-    cache = (cache_dir or OUT / run_vlm.slug(VLM)) / str(project) / f"{photo.stem}.json"
+    cache = (cache_dir or OUT / run_vlm.slug(vlm)) / str(project) / f"{photo.stem}.json"
     if cache.exists():
         return run_vlm.parse_surfaces(json.loads(cache.read_text()))
     if not key:
         sys.exit(f"No cached surfaces for {photo} and OPENROUTER_API_KEY is not set.")
-    res = run_vlm.call_model(VLM, photo, prompt, key, max_side=1280)
+    res = run_vlm.call_model(vlm, photo, prompt, key, max_side=1280)
     if not res.ok:
         print(f"  ! {photo.name}: {res.error}", file=sys.stderr)
         return []
     cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps({"surfaces": [asdict(s) for s in res.surfaces], "cost_usd": res.cost_usd}))
+    cache.write_text(
+        json.dumps(
+            {
+                "surfaces": [asdict(s) for s in res.surfaces],
+                "cost_usd": res.cost_usd,
+                "latency_s": res.latency_s,
+            }
+        )
+    )
     return res.surfaces
 
 
@@ -293,6 +302,22 @@ def match_photo(
     return rank_regions(embed_regions(img, surfaces, embedder, mode == "whole-photo"), index, mode, k)
 
 
+def vlm_usage(cache_dir: Path, photos: list) -> str:
+    """Cost and latency per photo from the surface cache (only calls made since both were saved)."""
+    costs, lats = [], []
+    for pr, ph in photos:
+        f = cache_dir / str(pr["id"]) / f"{ph.stem}.json"
+        if f.exists():
+            d = json.loads(f.read_text())
+            if d.get("cost_usd") is not None:
+                costs.append(float(d["cost_usd"]))
+            if d.get("latency_s") is not None:
+                lats.append(float(d["latency_s"]))
+    cost = f"${sum(costs) / len(costs):.4f}/photo over {len(costs)}" if costs else "cost unknown"
+    lat = f"{sum(lats) / len(lats):.1f}s mean, {max(lats):.1f}s max" if lats else "latency unknown"
+    return f"vision model: {cost}; {lat}"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--models", help="comma-separated; default: every index in catalog/index/")
@@ -301,11 +326,12 @@ def main() -> int:
     ap.add_argument(
         "--prompt", type=Path, default=DEFAULT_PROMPT, help="surface prompt (variants cache apart)"
     )
+    ap.add_argument("--vlm", default=VLM, help="OpenRouter vision model that lists surfaces (caches apart)")
     args = ap.parse_args()
 
     projects = [p for p in json.loads((CATALOG / "projects.json").read_text()) if p["decor_codes"]]
     prompt = args.prompt.read_text()
-    cache_dir = prompt_dir(args.prompt)
+    cache_dir = prompt_dir(args.prompt, args.vlm)
     key = os.environ.get("OPENROUTER_API_KEY")
     index_files = (
         [CATALOG / "index" / f"{slug(m)}.npz" for m in args.models.split(",")]
@@ -319,8 +345,9 @@ def main() -> int:
         for ph in sorted((CATALOG / "projects" / str(pr["id"])).glob("*"))
         if ph.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
     ]
-    surfaces = {ph: surfaces_for(ph, pr["id"], prompt, key, cache_dir) for pr, ph in photos}
-    print(f"{len(photos)} photos, {sum(map(len, surfaces.values()))} surfaces")
+    surfaces = {ph: surfaces_for(ph, pr["id"], prompt, key, cache_dir, args.vlm) for pr, ph in photos}
+    print(f"{len(photos)} photos, {sum(map(len, surfaces.values()))} surfaces ({args.vlm})")
+    print(vlm_usage(cache_dir, photos))
 
     results: list[PhotoResult] = []
     n_codes = 0
@@ -350,10 +377,12 @@ def main() -> int:
                 results.append(PhotoResult(pr["id"], ph.name, index.model, mode, expected, tops))
         print(f"matched with {index.model}")
 
-    OUT.mkdir(parents=True, exist_ok=True)
+    # The review page reads OUT/matches.json: only today's vision model writes there.
+    out_dir = OUT if args.vlm == VLM else cache_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
     # The review page shows every stored code, so matches.json keeps only the top --k.
     shown = [replace(r, surfaces=tuple(trim(s, args.k) for s in r.surfaces)) for r in results]
-    (OUT / "matches.json").write_text(json.dumps([asdict(r) for r in shown], indent=1))
+    (out_dir / "matches.json").write_text(json.dumps([asdict(r) for r in shown], indent=1))
     report = render(summarise(results, n_codes), len(projects), n_codes, sorted(not_in_catalog))
     args.report.write_text(report)
     print(report)

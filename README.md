@@ -61,6 +61,13 @@ export OPENROUTER_API_KEY=...
 uv run --extra ml experiments/match_projects.py  # match portfolio photos, writes experiments/results_step2.md
 ```
 
+To compare another vision model, pass `--vlm` (its surfaces cache in their own folder, and it
+prints cost and latency per photo):
+
+```sh
+uv run --extra ml experiments/match_projects.py --vlm qwen/qwen4-max --report experiments/results_qwen4-max.md
+```
+
 | Path | What it does |
 |---|---|
 | `catalog/scrape_site.py` | Products (decor code, name, category, swatch) and portfolio projects from the site's public APIs |
