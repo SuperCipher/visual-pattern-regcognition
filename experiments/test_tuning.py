@@ -80,6 +80,7 @@ class MetricTests(unittest.TestCase):
 
     def test_prompt_dir_keeps_default_layout(self) -> None:
         self.assertEqual(mp.prompt_dir(mp.DEFAULT_PROMPT).name, "qwen-qwen3-vl-235b-a22b-instruct")
+        self.assertEqual(mp.prompt_dir(mp.DEFAULT_PROMPT, "qwen/qwen4-max").name, "qwen-qwen4-max")
         self.assertEqual(
             mp.prompt_dir(Path("x/surface_list_v2-small.md")).name, "prompt-surface_list_v2-small"
         )
