@@ -9,7 +9,8 @@ binding = "ASSETS"
 run_worker_first = ["/api/*"]
 
 [vars]
-OPENROUTER_MODEL = "qwen/qwen3-vl-235b-a22b-instruct"
+# Qwen4 35B-A3B since 2026-12-17: better surfaces (recall 93% vs 80%), faster and cheaper than qwen3-vl-235b.
+OPENROUTER_MODEL = "qwen/qwen4-35b-a3b"
 # Printed by `modal deploy service/modal_app.py` (workspace "supercipher"). Not secret: calls need the proxy token.
 MODAL_EMBED_URL = "https://supercipher--blackbone-siglip-siglip-embed.modal.run"
 MODAL_WARM_URL = "https://supercipher--blackbone-siglip-siglip-warm.modal.run"
